@@ -82,6 +82,7 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
   <p>El siku se toca en par y conversa: <b class="a">Arca</b>  e <b class="i">Ira</b> . Toca el número cuando llegue a la línea. Las colas largas se mantienen.</p>
   <p id="tuning"></p>
   <button class="btn" id="recal">Afinar otro siku</button>
+  <button class="btn" id="recalIra" hidden>Afinar solo la Ira</button>
   <label>¿Cómo tocas?<select id="input"><option value="mic">Con mi siku (micrófono)</option><option value="keys">Pantalla o teclado</option></select></label>
   <label id="lagBox"><span>Ajuste de retraso del micrófono: <span id="lagv">120</span> ms</span><input type="range" id="lag" min="0" max="350" step="10" value="120"></label>
   <p id="phones">Con micrófono usa audífonos, para que no escuche la música del juego.</p>
@@ -332,10 +333,18 @@ function builtin(k){
 }
 const tubes=()=>['a','i'].flatMap(s=>FREQ[s].slice(0,N[s]).map((f,n)=>({s,n,f})));
 
+function alternation(){
+  const L=tubes().sort((x,y)=>x.f-y.f);let k=0;
+  for(let j=1;j<L.length;j++)if(L[j].s!==L[j-1].s)k++;
+  return k/Math.min(L.length-1,2*Math.min(N.a,N.i));
+}
+let TUNING=null;
 function applyTuning(t){
+  TUNING=t;
   for(const s of ['a','i']){N[s]=t[s].length;FREQ[s]=t[s].map(x=>x.f);PITCH[s]=FREQ[s].map(f=>noteName(f).replace(/-?\d+$/,''))}
   SAMPLES=t.a[0].pcm?t:null;TUNED=!!SAMPLES;
-  $('tuning').innerHTML=(TUNED?'<b>Tu siku:</b> ':'<b>Afinación de ejemplo.</b> ')+['a','i'].map(s=>'<br><b class="'+s+'">'+NAME[s]+' ('+N[s]+')</b>: '+FREQ[s].map(noteName).join(' ')).join('');
+  $('tuning').innerHTML=(TUNED?'<b>Tu siku:</b> ':'<b>Afinación de ejemplo.</b> ')+['a','i'].map(s=>'<br><b class="'+s+'">'+NAME[s]+' ('+N[s]+')</b>: '+FREQ[s].map(noteName).join(' ')).join('')+(alternation()<.6?'<br><b class="a">Aviso:</b> en un par de sikus las notas de Arca e Ira se intercalan, y estas no. Conviene volver a afinar la Ira.':'');
+  $('recalIra').hidden=!TUNED;
   $('recal').textContent=TUNED?'Afinar otro siku':'Afinar mi siku';
   buildPipes();
 }
@@ -412,10 +421,10 @@ function listen(){
 
 /* asistente de afinación */
 function show(id){for(const x of ['intro','cal','menu','end'])$(x).hidden=x!==id}
-async function startCal(){
+async function startCal(onlyIra){
   if(G){G.over=true;G=null}
   if(!await openMic())return;
-  cal={side:'a',data:{a:[],i:[]},wait:true,quiet:null,list:[]};
+  cal={side:onlyIra===true?'i':'a',data:{a:onlyIra===true?TUNING.a.slice():[],i:[]},wait:true,quiet:null,list:[]};
   show('cal');calView('Silencio un momento…');
 }
 function calView(msg){
@@ -465,7 +474,8 @@ $('calBack').onclick=()=>{
   cal.data[cal.side].pop();cal.wait=true;cal.quiet=null;calView('Vamos de nuevo con este tubo.');
 };
 $('calCancel').onclick=()=>{const was=TUNED;cal=null;closeMic();show(was?'menu':'intro')};
-$('calStart').onclick=$('recal').onclick=startCal;
+$('calStart').onclick=$('recal').onclick=()=>startCal();
+$('recalIra').onclick=()=>startCal(true);
 $('skip').onclick=()=>{$('input').value='keys';$('input').onchange();show('menu')};
 $('input').onchange=()=>{const m=$('input').value==='mic';$('lagBox').hidden=$('phones').hidden=!m};
 $('lag').oninput=()=>$('lagv').textContent=$('lag').value;
@@ -506,7 +516,9 @@ function transpose(notes,msg){
   let best=0,cost=1e18;
   for(let k=-360;k<=360;k++){
     const sh=k/10;let c=Math.abs(sh)*1e-4;
-    for(const q of notes){c+=Math.min(3,Math.abs(near(q.m+sh).m-q.m-sh))*q.d;if(c>=cost)break}
+    let all=0,ira=0;
+    for(const q of notes){const t=near(q.m+sh);c+=Math.min(3,Math.abs(t.m-q.m-sh))*q.d;all+=q.d;if(t.s==='i')ira+=q.d;if(c>=cost)break}
+    c+=Math.max(0,.25-Math.min(ira,all-ira)/all)*all*1.5;   // el siku es dialogal: deben sonar Arca e Ira
     if(c<cost){cost=c;best=sh}
   }
   let exact=0;for(const q of notes){const t=near(q.m+best);q.tube=t.s+(t.n+1);if(Math.abs(t.m-q.m-best)<=.6)exact++}
@@ -524,7 +536,8 @@ function transpose(notes,msg){
     out.push(q.tube+':'+d);pos=from+d;
   });
   $('mine').value=out.join(' ');$('bpm').value=bpm;$('song').value='mine';
-  msg(out.filter(o=>o[0]!=='-').length+' notas. Transpuesta '+(best>0?'+':'')+best.toFixed(1)+' semitonos. '+Math.round(exact/notes.length*100)+'% coincide con tus tubos. Revisa las notas en «Escribir mi propia melodía» y pulsa Tocar.');
+  const na=out.filter(o=>o[0]==='a').length, ni=out.filter(o=>o[0]==='i').length;
+  msg((na+ni)+' notas: '+na+' de Arca y '+ni+' de Ira. Transpuesta '+(best>0?'+':'')+best.toFixed(1)+' semitonos. '+Math.round(exact/notes.length*100)+'% coincide con tus tubos. Revisa las notas en «Escribir mi propia melodía» y pulsa Tocar.'+(na&&ni?'':' ATENCIÓN: solo salió una mitad del siku. '+(alternation()<.6?'La afinación de Arca e Ira no se intercala; vuelve a afinar la Ira.':'Revisa la afinación o prueba con otra grabación.')));
 }
 $('file').onchange=e=>{if(e.target.files[0])loadSong(e.target.files[0])};
 
