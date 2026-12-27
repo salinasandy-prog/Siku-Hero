@@ -92,11 +92,28 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
     <option value="a">Yo soy Arca (la Ira responde sola)</option>
     <option value="i">Yo soy Ira (la Arca responde sola)</option>
     <option value="d">Dúo: las dos pistas</option>
+    <option value="n">Nadie: solo escuchar</option>
   </select></label>
   <label><span>Velocidad: <span id="spv">100</span>%</span><input type="range" id="speed" min="50" max="140" step="5" value="100"></label>
   <label class="check"><input type="checkbox" id="drum" checked> Bombo marcando el pulso</label>
   <button class="btn main" id="play">Tocar</button>
   <p>Teclado para <b class="a">Arca</b>: la fila de la <kbd>Q</kbd>, hasta las dos teclas después de la <kbd>P</kbd>. Para <b class="i">Ira</b>: la fila de la <kbd>A</kbd>, hasta las dos teclas después de la <kbd>L</kbd>. En el celular toca los tubos (mejor en horizontal).</p>
+  <details id="recbox"><summary><b>Grabar tonada con mi siku</b></summary>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+    <p>Toca la melodía frente al micrófono, una o dos personas. Usa audífonos para seguir el bombo.</p>
+    <label>Pulsos por minuto<input type="number" id="recBpm" min="40" max="220" value="80" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
+    <label class="check"><input type="checkbox" id="recDrum" checked> Bombo mientras grabo</label>
+    <button class="btn" id="recStart">Grabar tonada</button>
+    <p id="recErr" role="alert" style="color:var(--arca)"></p>
+    </div>
+  </details>
+  <details id="scorebox"><summary><b>Subir una partitura</b></summary>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+    <p>MusicXML y MIDI (Finale los exporta) se leen con exactitud. Las fotos y PDF las interpreta Claude: solo dentro de Claude en el navegador, y conviene revisarlas.</p>
+    <input type="file" id="score-file" accept=".jpg,.jpeg,.png,.pdf,.musicxml,.xml,.mxl,.mid,.midi,.musx,.mus" aria-label="Archivo de partitura">
+    <p id="scoreMsg" role="status"></p>
+    </div>
+  </details>
   <details id="mp3box"><summary><b>Cargar una melodía en mp3</b></summary>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
     <p>El juego detecta las notas, las transpone a la afinación de tu siku y las reparte entre Arca e Ira. Funciona mejor con una melodía clara, sin muchos instrumentos.</p>
@@ -111,8 +128,18 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
     <textarea id="mine" aria-label="Mi melodía">a2:0.5 a2:0.5 i2 a3 i3:2 - | a4:0.5 i4:0.5 a4:0.5 i3:0.5 a3 i2:2</textarea>
     <label>Pulsos por minuto<input type="number" id="bpm" min="40" max="220" value="100" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
     <p id="err" role="alert"></p>
+    <label>Nombre de la tonada<input type="text" id="tname" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
+    <button class="btn" id="save">Guardar tonada</button>
+    <p id="tuneMsg" role="status"></p>
     </div>
   </details>
+</div></section>
+
+<section class="sheet" id="rec" hidden><div>
+  <h2 id="recState"></h2>
+  <p>Toca la tonada. Al terminar, pulsa Listo.</p>
+  <p id="recNotes" style="font-size:20px"></p>
+  <div class="row"><button class="btn main" id="recStop">Listo</button><button class="btn" id="recCancel">Cancelar</button></div>
 </div></section>
 
 <section class="sheet" id="end" hidden><div>
@@ -216,6 +243,7 @@ function press(s,n,src){
   audio();
   const h=held[src]={s,n,stop:src==='mic'?()=>{}:blow(s,n,ac.currentTime,0),note:null};
   $(s+n)?.classList.add('on');
+  if(REC){if(src==='mic'){const at=ac.currentTime-REC.start-lag();if(at>-REC.beat/2)REC.notes.push(h.rec={s,n,t:Math.max(0,at)})}return}
   if(!G||G.over)return;
   const t=now()-(src==='mic'?lag():0), win=src==='mic'?.22:.16;if(t<-.2)return;
   let best=null;
@@ -231,6 +259,7 @@ function press(s,n,src){
 function release(src){
   const h=held[src];if(!h)return;
   h.stop();delete held[src];
+  if(h.rec&&REC)h.rec.d=Math.max(.05,ac.currentTime-REC.start-lag()-h.rec.t);
   if(!Object.values(held).some(o=>o.s===h.s&&o.n===h.n))$(h.s+h.n)?.classList.remove('on');
 }
 const releaseAll=()=>Object.keys(held).forEach(release);
@@ -239,7 +268,7 @@ function keyTarget(e){
 }
 addEventListener('keydown',e=>{
   if(e.code==='Escape'){togglePause();return}
-  if(!$('menu').hidden||!$('cal').hidden||!$('intro').hidden||e.repeat||e.ctrlKey||e.metaKey)return;
+  if(!$('menu').hidden||!$('cal').hidden||!$('intro').hidden||!$('rec').hidden||e.repeat||e.ctrlKey||e.metaKey)return;
   const k=keyTarget(e);if(k){e.preventDefault();press(k[0],k[1],e.code)}
 });
 addEventListener('keyup',e=>release(e.code));
@@ -258,11 +287,11 @@ async function start(){
   let song,chart;
   const v=$('song').value;
   try{
-    song=v==='mine'?{name:'Mi melodía',bpm:Math.min(220,Math.max(40,+$('bpm').value||100)),txt:$('mine').value}:builtin(+v);
+    song=v[0]==='t'?TUNES[+v.slice(1)]:v==='mine'?{name:'Mi melodía',bpm:Math.min(220,Math.max(40,+$('bpm').value||100)),txt:$('mine').value}:builtin(+v);
     chart=parse(song.txt);$('err').textContent='';
   }catch(e){$('err').textContent=e.message;$('editor').open=true;return}
   audio();releaseAll();
-  const useMic=$('input').value==='mic';
+  const useMic=$('input').value==='mic'&&$('mode').value!=='n';
   if(useMic){if(!await openMic())return}else closeMic();
   mode=$('mode').value;
   const beat=60/(song.bpm*$('speed').value/100);
@@ -287,14 +316,14 @@ function toMenu(){
 function finish(){
   G.over=true;releaseAll();closeMic();$('pause').hidden=true;
   const mine=G.notes.filter(x=>!x.auto), hits=G.hit.a+G.hit.i, pct=mine.length?Math.round(hits/mine.length*100):0;
-  $('endTitle').textContent=pct>=90?'¡Jallalla!':pct>=65?'¡Buen soplo!':'A seguir practicando';
+  $('endTitle').textContent=!mine.length?'Fin':pct>=90?'¡Jallalla!':pct>=65?'¡Buen soplo!':'A seguir practicando';
   $('stats').innerHTML=G.name+'<br>Puntos: <strong>'+Math.round(G.score)+'</strong><br>Aciertos: '+pct+'% ('+hits+' de '+mine.length+'), '+G.perfect+' exactos<br>Racha más larga: '+G.max+
     ['a','i'].map(s=>{const t=mine.filter(x=>x.s===s).length;return t?'<br><b class="'+s+'">'+NAME[s]+'</b>: '+G.hit[s]+' de '+t:''}).join('');
   $('end').hidden=false;
 }
 
 function update(){
-  listen();
+  listen();recTick();
   if(!G||G.paused||G.over)return;
   const t=now();
   while(G.nextBeat*G.beat<t+.2&&G.nextBeat*G.beat<G.end){
@@ -406,9 +435,9 @@ function listen(){
   const at=performance.now();if(at-lastListen<25)return;lastListen=at;
   const r=readMic();
   if(cal){calStep(r,at/1000);return}
-  if(!G||G.paused||G.over)return;
+  if(!REC&&(!G||G.paused||G.over))return;
   let key=null,best=50;
-  if(r.f)for(const t of tubes()){const c=Math.abs(1200*Math.log2(r.f/t.f));if(human(t.s)&&c<=best){best=c;key=t.s+':'+t.n}}
+  if(r.f)for(const t of tubes()){const c=Math.abs(1200*Math.log2(r.f/t.f));if((REC||human(t.s))&&c<=best){best=c;key=t.s+':'+t.n}}
   if(!key){if(++mic.miss>3){release('mic');mic.key=mic.cand=null}return}
   mic.miss=0;
   if(key!==mic.cand){mic.cand=key;mic.count=1}else mic.count++;
@@ -420,7 +449,7 @@ function listen(){
 }
 
 /* asistente de afinación */
-function show(id){for(const x of ['intro','cal','menu','end'])$(x).hidden=x!==id}
+function show(id){for(const x of ['intro','cal','menu','rec','end'])$(x).hidden=x!==id}
 async function startCal(onlyIra){
   if(G){G.over=true;G=null}
   if(!await openMic())return;
@@ -511,35 +540,216 @@ async function loadSong(file){
   }catch(e){msg('No pude leer ese archivo. Comprueba que sea un mp3 válido.')}
 }
 function transpose(notes,msg){
-  const T=tubes().map(t=>({...t,m:midi(t.f)}));
-  const near=m=>T.reduce((b,t)=>Math.abs(t.m-m)<Math.abs(b.m-m)?t:b);
-  let best=0,cost=1e18;
-  for(let k=-360;k<=360;k++){
-    const sh=k/10;let c=Math.abs(sh)*1e-4;
-    let all=0,ira=0;
-    for(const q of notes){const t=near(q.m+sh);c+=Math.min(3,Math.abs(t.m-q.m-sh))*q.d;all+=q.d;if(t.s==='i')ira+=q.d;if(c>=cost)break}
-    c+=Math.max(0,.25-Math.min(ira,all-ira)/all)*all*1.5;   // el siku es dialogal: deben sonar Arca e Ira
-    if(c<cost){cost=c;best=sh}
-  }
-  let exact=0;for(const q of notes){const t=near(q.m+best);q.tube=t.s+(t.n+1);if(Math.abs(t.m-q.m-best)<=.6)exact++}
+  const {best,exact}=mapTubes(notes);
   const t0=notes[0].t;let bpm=100,err=1e9;
   for(let b=65;b<=150;b++){
     const g=30/b;let e=0;for(const q of notes){const r=(q.t-t0)/g;e+=(r-Math.round(r))**2}
     if(e<err){err=e;bpm=b}
   }
-  const at=notes.map(q=>Math.round((q.t-t0)/(60/bpm)*4)/4), out=[];let pos=0;
+  msg(summary(writeText(notes.map(q=>({tube:q.tube,t:(q.t-t0)*bpm/60,d:q.d*bpm/60})),bpm),best,exact/notes.length));
+}
+function mapTubes(notes){
+  const T=tubes().map(t=>({...t,m:midi(t.f)}));
+  const near=m=>T.reduce((b,t)=>Math.abs(t.m-m)<Math.abs(b.m-m)?t:b);
+  let best=0,cost=1e18;
+  for(let k=-360;k<=360;k++){
+    const sh=k/10;let c=Math.abs(sh)*1e-4, all=0, ira=0;
+    for(const q of notes){const t=near(q.m+sh);c+=Math.min(3,Math.abs(t.m-q.m-sh))*q.d;all+=q.d;if(t.s==='i')ira+=q.d;if(c>=cost)break}
+    c+=Math.max(0,.25-Math.min(ira,all-ira)/all)*all*1.5;   // el siku es dialogal: deben sonar Arca e Ira
+    if(c<cost){cost=c;best=sh}
+  }
+  let exact=0;for(const q of notes){const t=near(q.m+best);q.tube=t.s+(t.n+1);if(Math.abs(t.m-q.m-best)<=.6)exact++}
+  return {best,exact};
+}
+function writeText(notes,bpm){
+  const q4=v=>Math.round(v*4)/4, at=notes.map(q=>q4(q.t)), out=[];let pos=0;
   notes.forEach((q,k)=>{
     const next=k+1<notes.length?at[k+1]:Infinity, from=Math.max(at[k],pos);
     if(next<=from)return;
     for(let r=from-pos;r>0;r-=16)out.push('-:'+Math.min(16,r));
-    const d=Math.min(16,next-from,Math.max(.25,Math.round(q.d/(60/bpm)*4)/4));
+    const d=Math.min(16,next-from,Math.max(.25,q4(q.d)));
     out.push(q.tube+':'+d);pos=from+d;
   });
-  $('mine').value=out.join(' ');$('bpm').value=bpm;$('song').value='mine';
-  const na=out.filter(o=>o[0]==='a').length, ni=out.filter(o=>o[0]==='i').length;
-  msg((na+ni)+' notas: '+na+' de Arca y '+ni+' de Ira. Transpuesta '+(best>0?'+':'')+best.toFixed(1)+' semitonos. '+Math.round(exact/notes.length*100)+'% coincide con tus tubos. Revisa las notas en «Escribir mi propia melodía» y pulsa Tocar.'+(na&&ni?'':' ATENCIÓN: solo salió una mitad del siku. '+(alternation()<.6?'La afinación de Arca e Ira no se intercala; vuelve a afinar la Ira.':'Revisa la afinación o prueba con otra grabación.')));
+  $('mine').value=out.join(' ');$('bpm').value=Math.round(bpm);$('song').value='mine';$('editor').open=true;
+  try{localStorage.setItem('siku-mine',$('mine').value)}catch(e){}
+  return out;
 }
+function summary(out,shift,exact){
+  const na=out.filter(o=>o[0]==='a').length, ni=out.filter(o=>o[0]==='i').length;
+  return (na+ni)+' notas: '+na+' de Arca y '+ni+' de Ira.'+(shift==null?'':' Transpuesta '+(shift>0?'+':'')+shift.toFixed(1)+' semitonos. '+Math.round(exact*100)+'% coincide con tus tubos.')+' Revisa las notas abajo, escúchalas eligiendo «Nadie: solo escuchar», y guarda la tonada.';
+}
+$('recStart').onclick=startRec;$('recStop').onclick=()=>stopRec(true);$('recCancel').onclick=()=>stopRec(false);
+$('score-file').onchange=e=>{if(e.target.files[0])loadScore(e.target.files[0]);e.target.value=''};
 $('file').onchange=e=>{if(e.target.files[0])loadSong(e.target.files[0])};
+
+
+/* ---------- grabar tonada ---------- */
+let REC=null;
+async function startRec(){
+  $('recErr').textContent='';
+  if(!TUNED){$('recErr').textContent='Primero afina tu siku, para saber qué tubo suena.';return}
+  if(!await openMic()){$('recErr').textContent='No se pudo usar el micrófono.';return}
+  const bpm=Math.min(220,Math.max(40,+$('recBpm').value||80)), beat=60/bpm;
+  releaseAll();
+  REC={bpm,beat,start:ac.currentTime+4*beat+.2,next:-4,notes:[]};
+  show('rec');
+}
+function recTick(){
+  if(!REC)return;
+  const t=ac.currentTime-REC.start;
+  while(REC.next*REC.beat<t+.2){
+    if(REC.next<0||$('recDrum').checked)bombo(Math.max(ac.currentTime,REC.start+REC.next*REC.beat),REC.next%4===0);
+    REC.next++;
+  }
+  $('recState').textContent=t<0?'Empieza en '+Math.min(4,Math.ceil(-t/REC.beat)):'● Grabando';
+  $('recNotes').innerHTML=REC.notes.map(q=>'<b class="'+q.s+'">'+(q.s==='a'?'A':'I')+(q.n+1)+'</b>').join(' ');
+}
+function stopRec(keep){
+  releaseAll();
+  const r=REC;REC=null;closeMic();show('menu');
+  if(!keep)return;
+  if(!r.notes.length){$('recErr').textContent='No se grabó ninguna nota.';return}
+  const t0=r.notes[0].t/r.beat;
+  const out=writeText(r.notes.map(q=>({tube:q.s+(q.n+1),t:Math.max(0,q.t/r.beat-t0),d:(q.d||r.beat/2)/r.beat})),r.bpm);
+  $('recErr').textContent='';$('tuneMsg').textContent=summary(out);
+  $('editor').scrollIntoView();
+}
+
+/* ---------- tonadas guardadas ---------- */
+let TUNES=[];
+try{TUNES=JSON.parse(localStorage.getItem('siku-tunes'))||[]}catch(e){}
+function listTunes(){
+  [...$('song').options].forEach(o=>{if(o.value[0]==='t')o.remove()});
+  TUNES.forEach((t,k)=>$('song').add(new Option(t.name,'t'+k)));
+}
+$('save').onclick=()=>{
+  const name=$('tname').value.trim()||'Tonada '+(TUNES.length+1), t={name,txt:$('mine').value,bpm:+$('bpm').value||100};
+  try{parse(t.txt)}catch(e){$('tuneMsg').textContent=e.message;return}
+  let k=TUNES.findIndex(x=>x.name===name);if(k<0)k=TUNES.push(t)-1;else TUNES[k]=t;
+  listTunes();$('song').value='t'+k;
+  try{localStorage.setItem('siku-tunes',JSON.stringify(TUNES));$('tuneMsg').textContent='Guardada en este dispositivo: '+name}
+  catch(e){$('tuneMsg').textContent='Este navegador no permite guardar. Copia el texto en un lugar seguro.'}
+};
+
+/* ---------- partituras ---------- */
+let ASK=null;
+window.claude?.use?.('sample').then(x=>ASK=x).catch(()=>{});
+const STEP={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+const u16=(b,o)=>b[o]|b[o+1]<<8, u32=(b,o)=>(u16(b,o)|u16(b,o+2)<<16)>>>0;
+
+function fromMidi(buf){
+  const b=new Uint8Array(buf), be=(o,n)=>{let v=0;for(let k=0;k<n;k++)v=v*256+b[o+k];return v};
+  if(be(0,4)!==0x4d546864)throw new Error('No es un archivo MIDI válido.');
+  const div=be(12,2);if(div&0x8000)throw new Error('Este tipo de MIDI no es compatible.');
+  let p=8+be(4,4), bpm=0;const notes=[];
+  while(p+8<=b.length){
+    const id=be(p,4), end=p+8+be(p+4,4);p+=8;
+    if(id===0x4d54726b){
+      let tick=0,st=0;const on={};
+      const vl=()=>{let v=0,c;do{c=b[p++];v=(v<<7)|(c&127)}while(c&128&&p<end);return v};
+      while(p<end){
+        tick+=vl();
+        if(b[p]&128)st=b[p++];
+        if(st===255){const type=b[p++],len=vl();if(type===81&&!bpm)bpm=6e7/be(p,3);p+=len}
+        else if(st===240||st===247){const len=vl();p+=len}
+        else{
+          const hi=st>>4, ch=st&15, d1=b[p++], d2=hi===12||hi===13?0:b[p++], key=ch+':'+d1;
+          if(ch===9)continue;
+          if(hi===9&&d2)on[key]=tick;
+          else if((hi===8||hi===9)&&key in on){notes.push({t:on[key]/div,d:(tick-on[key])/div,m:d1});delete on[key]}
+        }
+      }
+    }
+    p=end;
+  }
+  return {bpm:bpm||100,notes};
+}
+function fromXml(text){
+  const doc=new DOMParser().parseFromString(text,'application/xml'), part=doc.querySelector('part');
+  if(!part)throw new Error('No encontré notas en ese archivo MusicXML.');
+  const num=(el,q,d=0)=>+(el.querySelector(q)?.textContent??d);
+  let div=1,pos=0,last=0,voice=null;const notes=[];
+  for(const meas of part.querySelectorAll('measure'))for(const el of meas.children){
+    if(el.tagName==='attributes')div=num(el,'divisions',div);
+    if(el.tagName!=='note'||el.querySelector('grace'))continue;
+    const v=el.querySelector('voice')?.textContent||'1';voice??=v;if(v!==voice)continue;
+    const d=num(el,'duration')/div, chord=el.querySelector('chord'), at=chord?last:pos;
+    const pitch=el.querySelector('pitch');
+    if(pitch){
+      const m=(num(pitch,'octave')+1)*12+STEP[pitch.querySelector('step').textContent]+num(pitch,'alter');
+      const prev=notes[notes.length-1];
+      if(el.querySelector('tie[type="stop"]')&&prev&&prev.m===m)prev.d+=d;
+      else if(chord&&prev){if(m>prev.m)prev.m=m}
+      else notes.push({t:at,d,m});
+    }
+    if(!chord){last=pos;pos+=d}
+  }
+  return {bpm:+(doc.querySelector('sound[tempo]')?.getAttribute('tempo')||100),notes};
+}
+async function unzipXml(buf){
+  const b=new Uint8Array(buf);let e=b.length-22;while(e>=0&&u32(b,e)!==0x06054b50)e--;
+  if(e<0)throw new Error('El archivo .mxl está dañado.');
+  let p=u32(b,e+16);
+  for(let k=0;k<u16(b,e+10);k++){
+    const method=u16(b,p+10), size=u32(b,p+20), nl=u16(b,p+28), off=u32(b,p+42);
+    const name=new TextDecoder().decode(b.subarray(p+46,p+46+nl));
+    if(/\.(musicxml|xml)$/i.test(name)&&!name.startsWith('META-INF')){
+      const start=off+30+u16(b,off+26)+u16(b,off+28), data=b.slice(start,start+size);
+      if(!method)return new TextDecoder().decode(data);
+      return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    }
+    p+=46+nl+u16(b,p+30)+u16(b,p+32);
+  }
+  throw new Error('No encontré la partitura dentro del .mxl.');
+}
+const script=src=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=no;document.head.appendChild(e)});
+async function pdfImages(buf){
+  const base='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  if(!window.pdfjsLib){await script(base+'pdf.min.js');await script(base+'pdf.worker.min.js')}
+  pdfjsLib.GlobalWorkerOptions.workerSrc=base+'pdf.worker.min.js';
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise, out=[];
+  for(let n=1;n<=Math.min(pdf.numPages,4);n++){
+    const page=await pdf.getPage(n), base1=page.getViewport({scale:1}), vp=page.getViewport({scale:1600/Math.max(base1.width,base1.height)});
+    const cn=document.createElement('canvas');cn.width=vp.width;cn.height=vp.height;
+    await page.render({canvasContext:cn.getContext('2d'),viewport:vp}).promise;
+    out.push(await new Promise(r=>cn.toBlob(r,'image/jpeg',.9)));
+  }
+  return out;
+}
+async function fromImages(images){
+  const lim=await ASK.limits();
+  if(!lim.images)throw new Error('Aquí no se pueden leer imágenes. Adjunta la partitura en el chat con Claude.');
+  const r=await ASK.json('Transcribe la melodía principal de esta partitura, en orden, sin inventar notas. Responde solo JSON: {"bpm":número,"notes":[{"p":"A4","d":1}]}. "p" es la altura en notación inglesa con octava (C4 es el do central), ya con la armadura y las alteraciones aplicadas, o "R" para un silencio. "d" es la duración en negras. Escribe las repeticiones desplegadas. Si es una partitura de siku con números de tubo, usa en "p" a1..a12 para Arca e i1..i11 para Ira. Si no puedes leer la partitura, responde {"notes":[]}.',
+    {images:images.slice(0,lim.images.maxCount),modelTier:'complex',cache:false});
+  let t=0;const notes=[];
+  for(const q of r.notes||[]){
+    const d=Math.min(16,+q.d||1), p=String(q.p), m=p.match(/^([A-G])([#b]*)(-?\d)$/);
+    if(m)notes.push({t,d,m:(+m[3]+1)*12+STEP[m[1]]+[...m[2]].reduce((v,c)=>v+(c==='#'?1:-1),0)});
+    else if(/^[ai]\d+$/i.test(p))notes.push({t,d,tube:p.toLowerCase()});
+    t+=d;
+  }
+  return {bpm:+r.bpm||90,notes};
+}
+async function loadScore(file){
+  const msg=t=>$('scoreMsg').textContent=t, ext=file.name.split('.').pop().toLowerCase();
+  try{
+    let res;
+    if(ext==='mus'||ext==='musx'){msg('El formato propio de Finale no se puede leer aquí. En Finale usa Archivo → Exportar → MusicXML (o MIDI) y sube ese archivo.');return}
+    if(ext==='mid'||ext==='midi')res=fromMidi(await file.arrayBuffer());
+    else if(ext==='xml'||ext==='musicxml')res=fromXml(await file.text());
+    else if(ext==='mxl')res=fromXml(await unzipXml(await file.arrayBuffer()));
+    else if(/^(jpg|jpeg|png|pdf)$/.test(ext)){
+      if(!ASK){msg('Leer fotos y PDF solo funciona al abrir el juego desde Claude en el navegador. Aquí, sube MusicXML o MIDI, o adjunta la partitura en el chat con Claude.');return}
+      msg('Leyendo la partitura… puede tardar un momento.');
+      res=await fromImages(ext==='pdf'?await pdfImages(await file.arrayBuffer()):[file]);
+    }else{msg('Sube un archivo jpg, png, pdf, MusicXML, MIDI o Finale.');return}
+    const notes=res.notes;
+    if(!notes.length){msg('No pude leer notas en ese archivo. Prueba con una imagen más nítida y derecha.');return}
+    const pitched=notes.filter(q=>q.m!=null), map=pitched.length?mapTubes(pitched):null;
+    const out=writeText(notes,Math.min(220,Math.max(40,res.bpm)));
+    msg(summary(out,map&&map.best,map&&map.exact/pitched.length));
+  }catch(e){msg(e.code?'No se pudo leer con Claude ('+e.code+'). Inténtalo de nuevo o adjunta la partitura en el chat.':e.message||'No pude leer ese archivo.')}
+}
 
 /* ---------- dibujo ---------- */
 const cv=$('cv'),c=cv.getContext('2d');
@@ -553,7 +763,7 @@ function draw(){
   const t=G?now():0, beat=G?G.beat:.75, lead=beat*4;
   const hitY=H-34, topY=22, hz=topY-(hitY-topY)/K;      // z=1 cae en topY
   const sc=z=>1/(1+K*z), Y=z=>hz+(hitY-hz)*sc(z);
-  const gap=10, wa=(W-gap)*(mode==='d'?N.a/(N.a+N.i):mode==='a'?.68:.32);
+  const gap=10, wa=(W-gap)*(mode==='d'||mode==='n'?N.a/(N.a+N.i):mode==='a'?.68:.32);
   const box={a:[0,wa],i:[wa+gap,W-wa-gap]};
   for(const s of ['a','i']){
     const [x0,w]=box[s], cx=x0+w/2, lw=w/N[s];
@@ -620,5 +830,6 @@ $('play').onclick=start;$('again').onclick=start;$('back').onclick=toMenu;
 $('pause').onclick=()=>{togglePause();$('pause').blur()};
 document.querySelector('h1').onclick=toMenu;
 mode=$('mode').value;buildPipes();applyTuning({a:DEF.a.map(f=>({f})),i:DEF.i.map(f=>({f}))});draw();
+listTunes();
 store('readonly',o=>o.get('tuning')).then(t=>{if(cal||G)return;if(t&&t.a&&t.a.length){applyTuning(t);show('menu')}else show('intro')});
 </script>
