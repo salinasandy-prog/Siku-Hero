@@ -99,11 +99,14 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
   <label class="check"><input type="checkbox" id="drum" checked> Bombo marcando el pulso</label>
   <button class="btn main" id="play">Tocar</button>
   <p>Teclado para <b class="a">Arca</b>: la fila de la <kbd>Q</kbd>, hasta las dos teclas después de la <kbd>P</kbd>. Para <b class="i">Ira</b>: la fila de la <kbd>A</kbd>, hasta las dos teclas después de la <kbd>L</kbd>. En el celular toca los tubos (mejor en horizontal).</p>
+  <button class="btn" id="scOpen">Escribir en partitura</button>
   <details id="recbox"><summary><b>Grabar tonada con mi siku</b></summary>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
     <p>Toca la melodía frente al micrófono, una o dos personas. Usa audífonos para seguir el bombo.</p>
     <label>Velocidad para grabar (pulsos por minuto)<input type="number" id="recBpm" min="40" max="220" value="80" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
     <label class="check"><input type="checkbox" id="recDrum" checked> Bombo mientras grabo</label>
+    <label>¿Qué línea grabas?<select id="recLine"><option value="">Arca e Ira juntas</option><option value="a">Solo Arca</option><option value="i">Solo Ira</option></select></label>
+    <p>Si grabas una sola línea, la otra que ya esté en la melodía actual se conserva y suena mientras grabas.</p>
     <button class="btn" id="recStart">Grabar tonada</button>
     <p id="recErr" role="alert" style="color:var(--arca)"></p>
     </div>
@@ -136,6 +139,19 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
   </details>
 </div></section>
 
+<section class="sheet" id="partitura" hidden><div style="max-width:1000px">
+  <div class="row" id="scSide" role="group" aria-label="Plica: elige el siku">
+    <button class="btn" data-s="a">Plica arriba ↑ Arca</button><button class="btn" data-s="i">Plica abajo ↓ Ira</button></div>
+  <div class="row" id="scFig" role="group" aria-label="Figura"></div>
+  <p id="scMsg" role="status">Elige el siku (plica), la figura, y toca el pentagrama o un número de tubo.</p>
+  <div id="scScroll" style="overflow-x:auto;background:var(--panel);border-radius:8px"></div>
+  <div id="scTubes"></div>
+  <div class="row"><button class="btn" id="scOpenRep">𝄆 Abrir repetición</button><button class="btn" id="scCloseRep">Cerrar repetición 𝄇</button></div>
+  <div class="row"><button class="btn" id="scRest">Silencio</button><button class="btn" id="scDel">Borrar</button><button class="btn" id="scUndo">Deshacer</button><button class="btn" id="scEnd">Ir al final</button><button class="btn" id="scNew">Partitura nueva</button></div>
+  <div class="row"><label>Compás<select id="scBar"><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select></label><label>Pulsos por minuto<input type="number" id="scBpm" min="30" max="260" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px;width:110px"></label><label>Nombre<input type="text" id="scName" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label></div>
+  <div class="row"><button class="btn main" id="scPlay">Escuchar</button><button class="btn" id="scSave">Guardar</button><button class="btn" id="scClose">Volver al menú</button></div>
+</div></section>
+
 <section class="sheet" id="rec" hidden><div>
   <h2 id="recState"></h2>
   <p>Toca la tonada. Al terminar, pulsa Listo.</p>
@@ -147,6 +163,7 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
   <h2 id="endTitle">Fin</h2>
   <p id="stats"></p>
   <button class="btn main" id="again">Repetir</button>
+  <button class="btn" id="toScore">Ver en partitura</button>
   <button class="btn" id="back">Elegir otra melodía</button>
 </div></section>
 </div>
@@ -164,13 +181,28 @@ const SONGS=[
  {name:'Fiesta en la puna (difícil)',bpm:112,txt:('a4:0.5 i4:0.5 a5:0.5 i5:0.5 a6 a6:0.5 i5:0.5 a5 i4 a4:2 i3:0.5 i3:0.5 a4:0.5 i4:0.5 a5:0.5 a5:0.5 i4:0.5 a4:0.5 i3 a3 i2:2 - '+
    'i5:0.5 a6:0.5 i6:0.5 a7:0.5 i6 a6 i5:0.5 i5:0.5 a5:0.5 i4:0.5 a4:2 i2:0.5 a3:0.5 i3:0.5 a4:0.5 i3 a3 i2:2 - ').repeat(2)}
 ];
+const tokens=txt=>txt.toLowerCase().replace(/\|:/g,' [ ').replace(/:\|/g,' ] ').replace(/([\[\]])/g,' $1 ').split(/[\s|,]+/).filter(Boolean);
+function unfold(list,mark){   // repite lo que está entre [ y ]
+  const out=[];let part=[];
+  for(const x of list){
+    const m=mark(x);
+    if(m==='[')part=[];
+    else if(m===']'){out.push(...part);part=[]}
+    else{out.push(x);part.push(x)}
+  }
+  return out;
+}
 function parse(txt){
   let t=0;const out=[];
-  for(const tok of txt.toLowerCase().split(/[\s|,]+/).filter(Boolean)){
-    const m=tok.match(/^(?:-|([ai])(\d{1,2}))(?::(\d*\.?\d+))?$/);
-    const d=m&&m[3]?+m[3]:1;
-    if(!m||!(d>0&&d<=16)||(m[1]&&(+m[2]<1||+m[2]>N[m[1]]))) throw new Error('No entiendo "'+tok+'". Usa a1 a a12, i1 a i11 o -.');
-    if(m[1]) out.push({s:m[1],n:+m[2]-1,beat:t,beats:d});
+  for(const tok of unfold(tokens(txt),x=>x)){
+    const bad=()=>new Error('No entiendo "'+tok+'". Usa a1 a a12, i1 a i11 o -.');
+    const [head,dur,extra]=tok.split(':'), d=dur===undefined?1:+dur;
+    if(extra!==undefined||!(d>0&&d<=16))throw bad();
+    if(head!=='-')for(const p of head.split('+')){
+      const m=p.match(/^([ai])(\d{1,2})$/);
+      if(!m||+m[2]<1||+m[2]>N[m[1]])throw bad();
+      out.push({s:m[1],n:+m[2]-1,beat:t,beats:d});
+    }
     t+=d;
   }
   if(!out.length) throw new Error('La melodía no tiene notas. Escribe, por ejemplo: a3 i3 a4');
@@ -244,7 +276,7 @@ function press(s,n,src){
   audio();
   const h=held[src]={s,n,stop:src==='mic'?()=>{}:blow(s,n,ac.currentTime,0),note:null};
   $(s+n)?.classList.add('on');
-  if(REC){if(src==='mic'){const at=ac.currentTime-REC.start-lag();if(at>-REC.beat/2)REC.notes.push(h.rec={s,n,t:Math.max(0,at)})}return}
+  if(REC){if(src==='mic'&&(!REC.line||REC.line===s)){const at=ac.currentTime-REC.start-lag();if(at>-REC.beat/2)REC.notes.push(h.rec={s,n,t:Math.max(0,at)})}return}
   if(!G||G.over)return;
   const t=now()-(src==='mic'?lag():0), win=src==='mic'?.22:.16;if(t<-.2)return;
   let best=null;
@@ -269,7 +301,7 @@ function keyTarget(e){
 }
 addEventListener('keydown',e=>{
   if(e.code==='Escape'){togglePause();return}
-  if(!$('menu').hidden||!$('cal').hidden||!$('intro').hidden||!$('rec').hidden||e.repeat||e.ctrlKey||e.metaKey)return;
+  if(!$('menu').hidden||!$('cal').hidden||!$('intro').hidden||!$('rec').hidden||!$('partitura').hidden||e.repeat||e.ctrlKey||e.metaKey)return;
   const k=keyTarget(e);if(k){e.preventDefault();press(k[0],k[1],e.code)}
 });
 addEventListener('keyup',e=>release(e.code));
@@ -300,7 +332,7 @@ async function start(){
   const end=Math.max(...notes.map(x=>x.t+x.d));
   G={mic:useMic,name:song.name,beat,notes,end,start:ac.currentTime+4*beat+.3,score:0,combo:0,max:0,meter:50,perfect:0,hit:{a:0,i:0},nextBeat:-4,paused:false,over:false};
   buildPipes();hud();
-  $('menu').hidden=$('end').hidden=true;$('pause').hidden=false;$('pause').textContent='Pausa';
+  $('menu').hidden=$('partitura').hidden=$('end').hidden=true;$('pause').hidden=false;$('pause').textContent='Pausa';
   document.activeElement.blur();
 }
 function togglePause(){
@@ -324,7 +356,7 @@ function finish(){
 }
 
 function update(){
-  listen();recTick();
+  listen();recTick();scTick();
   if(!G||G.paused||G.over)return;
   const t=now();
   while(G.nextBeat*G.beat<t+.2&&G.nextBeat*G.beat<G.end){
@@ -438,7 +470,7 @@ function listen(){
   if(cal){calStep(r,at/1000);return}
   if(!REC&&(!G||G.paused||G.over))return;
   let key=null,best=50;
-  if(r.f)for(const t of tubes()){const c=Math.abs(1200*Math.log2(r.f/t.f));if((REC||human(t.s))&&c<=best){best=c;key=t.s+':'+t.n}}
+  if(r.f)for(const t of tubes()){const c=Math.abs(1200*Math.log2(r.f/t.f));if((REC?!REC.line||REC.line===t.s:human(t.s))&&c<=best){best=c;key=t.s+':'+t.n}}
   if(!key){if(++mic.miss>3){release('mic');mic.key=mic.cand=null}return}
   mic.miss=0;
   if(key!==mic.cand){mic.cand=key;mic.count=1}else mic.count++;
@@ -450,7 +482,7 @@ function listen(){
 }
 
 /* asistente de afinación */
-function show(id){for(const x of ['intro','cal','menu','rec','end'])$(x).hidden=x!==id}
+function show(id){for(const x of ['intro','cal','menu','partitura','rec','end'])$(x).hidden=x!==id}
 async function startCal(onlyIra){
   if(G){G.over=true;G=null}
   if(!await openMic())return;
@@ -563,20 +595,24 @@ function mapTubes(notes){
   return {best,exact};
 }
 function writeText(notes,bpm){
-  const q4=v=>Math.round(v*4)/4, at=notes.map(q=>q4(q.t)), out=[];let pos=0;
-  notes.forEach((q,k)=>{
-    const next=k+1<notes.length?at[k+1]:Infinity, from=Math.max(at[k],pos);
-    if(next<=from)return;
-    for(let r=from-pos;r>0;r-=16)out.push('-:'+Math.min(16,r));
-    const d=Math.min(16,next-from,Math.max(.25,q4(q.d)));
-    out.push(q.tube+':'+d);pos=from+d;
+  const q4=v=>Math.round(v*4)/4, groups=new Map();
+  for(const q of notes){
+    const at=q4(q.t), g=groups.get(at)||{at,d:0,side:{}};
+    g.side[q.tube[0]]=q.tube;g.d=Math.max(g.d,q.d);groups.set(at,g);
+  }
+  const G2=[...groups.values()].sort((x,y)=>x.at-y.at), out=[];let pos=0;
+  G2.forEach((g,k)=>{
+    const next=k+1<G2.length?G2[k+1].at:Infinity;
+    for(let r=g.at-pos;r>0;r-=16)out.push('-:'+Math.min(16,r));
+    const d=Math.min(16,next-g.at,Math.max(.25,q4(g.d)));
+    out.push(Object.values(g.side).join('+')+':'+d);pos=g.at+d;
   });
   $('mine').value=out.join(' ');setBpm(Math.round(bpm));$('song').value='mine';$('tname').value='';delButton();$('editor').open=true;
   try{localStorage.setItem('siku-mine',$('mine').value)}catch(e){}
   return out;
 }
 function summary(out,shift,exact){
-  const na=out.filter(o=>o[0]==='a').length, ni=out.filter(o=>o[0]==='i').length;
+  const all=out.join(' '), na=(all.match(/a\d+/g)||[]).length, ni=(all.match(/i\d+/g)||[]).length;
   return (na+ni)+' notas: '+na+' de Arca y '+ni+' de Ira.'+(shift==null?'':' Transpuesta '+(shift>0?'+':'')+shift.toFixed(1)+' semitonos. '+Math.round(exact*100)+'% coincide con tus tubos.')+' Revisa las notas abajo, escúchalas eligiendo «Nadie: solo escuchar», y guarda la tonada.';
 }
 $('recStart').onclick=startRec;$('recStop').onclick=()=>stopRec(true);$('recCancel').onclick=()=>stopRec(false);
@@ -592,7 +628,9 @@ async function startRec(){
   if(!await openMic()){$('recErr').textContent='No se pudo usar el micrófono.';return}
   const bpm=Math.min(220,Math.max(40,+$('recBpm').value||80)), beat=60/bpm;
   releaseAll();
-  REC={bpm,beat,start:ac.currentTime+4*beat+.2,next:-4,notes:[]};
+  const line=$('recLine').value;let base=[];
+  if(line)try{base=parse($('mine').value).filter(x=>x.s!==line)}catch(e){}
+  REC={line,base,played:0,bpm,beat,start:ac.currentTime+4*beat+.2,next:-4,notes:[]};
   show('rec');
 }
 function recTick(){
@@ -602,6 +640,9 @@ function recTick(){
     if(REC.next<0||$('recDrum').checked)bombo(Math.max(ac.currentTime,REC.start+REC.next*REC.beat),REC.next%4===0);
     REC.next++;
   }
+  while(REC.played<REC.base.length&&REC.base[REC.played].beat*REC.beat<t+.2){
+    const x=REC.base[REC.played++];blow(x.s,x.n,Math.max(ac.currentTime,REC.start+x.beat*REC.beat),x.beats*REC.beat*.9,.16);
+  }
   $('recState').textContent=t<0?'Empieza en '+Math.min(4,Math.ceil(-t/REC.beat)):'● Grabando';
   $('recNotes').innerHTML=REC.notes.map(q=>'<b class="'+q.s+'">'+(q.s==='a'?'A':'I')+(q.n+1)+'</b>').join(' ');
 }
@@ -610,8 +651,10 @@ function stopRec(keep){
   const r=REC;REC=null;closeMic();show('menu');
   if(!keep)return;
   if(!r.notes.length){$('recErr').textContent='No se grabó ninguna nota.';return}
-  const t0=r.notes[0].t/r.beat;
-  const out=writeText(r.notes.map(q=>({tube:q.s+(q.n+1),t:Math.max(0,q.t/r.beat-t0),d:(q.d||r.beat/2)/r.beat})),r.bpm);
+  const t0=r.base.length?0:r.notes[0].t/r.beat, title=$('tname').value;
+  const out=writeText([...r.base.map(x=>({tube:x.s+(x.n+1),t:x.beat,d:x.beats})),
+    ...r.notes.map(q=>({tube:q.s+(q.n+1),t:Math.max(0,q.t/r.beat-t0),d:(q.d||r.beat/2)/r.beat}))],r.bpm);
+  if(r.base.length)$('tname').value=title;
   $('recErr').textContent='';$('tuneMsg').textContent=summary(out);
   $('editor').scrollIntoView();
 }
@@ -785,6 +828,255 @@ async function loadScore(file){
   }catch(e){msg(e.code?'No se pudo leer con Claude ('+e.code+'). Inténtalo de nuevo o adjunta la partitura en el chat.':e.message||'No pude leer ese archivo.')}
 }
 
+
+/* ---------- editor de partitura ---------- */
+const FIGS=[[4,'Redonda'],[2,'Blanca'],[1,'Negra'],[.5,'Corchea'],[.25,'Semicorchea']];
+let SC={side:'a',items:[],sel:null,fig:1,dot:false,undo:[],cols:[],staff:{}};
+const scDur=()=>SC.fig*(SC.dot?1.5:1);
+function scRead(){
+  return tokens($('mine').value).map(t=>{
+    if(t==='['||t===']')return {bar:t,p:[],d:0};
+    const [h,d]=t.split(':');return {p:h==='-'?[]:h.split('+'),d:d===undefined?1:+d};
+  });
+}
+function scChange(fn){
+  SC.undo.push($('mine').value);if(SC.undo.length>100)SC.undo.shift();
+  fn();
+  $('mine').value=SC.items.map(x=>x.bar||(x.p.join('+')||'-')+':'+x.d).join(' ');
+  scSaved();scDraw();
+}
+function scSaved(){$('song').value='mine';keep('siku-mine',$('mine').value);delButton()}
+function scPut(p){
+  if(p.length){SC.side=p[0][0];scSide()}
+  const atEnd=SC.sel===null;
+  scChange(()=>{
+    const item={p,d:scDur()};
+    if(atEnd)SC.items.push(item);
+    else if(SC.items[SC.sel].bar){SC.items.splice(SC.sel,0,item);SC.sel++}
+    else{SC.items[SC.sel]=item;SC.sel=SC.sel+1<SC.items.length?SC.sel+1:null}   // pasa a la siguiente
+  });
+  const next=SC.cols[SC.sel], box=$('scScroll');
+  if(next&&(next.x1>box.scrollLeft+box.clientWidth||next.x0<box.scrollLeft))box.scrollLeft=next.x0-box.clientWidth/3;
+  if(p.length){
+    const s=p[0][0],n=p[0].slice(1)-1;audio();blow(s,n,ac.currentTime,.35);
+    $('scMsg').textContent=NAME[s]+' tubo '+(n+1)+' ('+noteName(FREQ[s][n])+')';
+  }else $('scMsg').textContent='Silencio';
+  if(atEnd)$('scScroll').scrollLeft=1e6;
+}
+function staffPos(f){
+  const m=Math.round(midi(f)), pc=((m%12)+12)%12;
+  return {i:(Math.floor(m/12)-1)*7+[0,0,1,1,2,3,3,4,4,5,5,6][pc], sharp:[1,3,6,8,10].includes(pc)};
+}
+function figures(d){   // divide una duración en figuras
+  const out=[];
+  for(const v of [4,3,2,1.5,1,.75,.5,.25])while(d>=v-1e-6){out.push(v);d-=v}
+  if(!out.length)out.push(.25);
+  return out;
+}
+function scDraw(){
+  scStop();
+  const h=7, ink='#f7f0e0', bar=+$('scBar').value;
+  const pos={a:FREQ.a.slice(0,N.a).map(staffPos),i:FREQ.i.slice(0,N.i).map(staffPos)};
+  const all=[...pos.a,...pos.i].map(p=>p.i), hi=Math.max(39,...all)+7, lo=Math.min(29,...all)-7;
+  const y=i=>(hi-i)*h+14, height=y(lo)+16, numY={a:18,i:height-6};
+  const S={a:{pos:pos.a,y},i:{pos:pos.i,y}};
+  SC.staff=S;SC.cols=[];
+  let x=92, beat=0, body='';
+  const line=(x1,y1,x2,y2,c=ink,w=1.3)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${w}"/>`;
+  const rest=(s,cx,f,c)=>{
+    const y=S[s].y, dot=[3,1.5,.75].includes(f)?`<circle cx="${cx+10}" cy="${y(35)}" r="2.2" fill="${c}"/>`:'';
+    if(f>=4)return `<rect x="${cx-7}" y="${y(36)}" width="14" height="6" fill="${c}"/>`;
+    if(f>=2)return `<rect x="${cx-7}" y="${y(34)-6}" width="14" height="6" fill="${c}"/>`+dot;
+    if(f>=1)return `<path d="M${cx-4} ${y(37)}l8 10-7 8 7 9q-9-3-6 7" fill="none" stroke="${c}" stroke-width="2.5"/>`+dot;
+    let r=line(cx+5,y(36),cx-3,y(31),c,1.8);
+    for(let k=0;k<(f<.5?2:1);k++){const yy=y(36)+k*9;r+=`<circle cx="${cx-4-k*3}" cy="${yy}" r="3" fill="${c}"/>`+line(cx-4-k*3,yy+2,cx+5-k*3,yy,c,1.4)}
+    return r+dot;
+  };
+  const note=(s,n,cx,f)=>{
+    const p=S[s].pos[n], y=S[s].y, cy=y(p.i), c=COL[s];let r='';
+    for(let j=28;j>=p.i;j-=2)r+=line(cx-12,y(j),cx+12,y(j));
+    for(let j=40;j<=p.i;j+=2)r+=line(cx-12,y(j),cx+12,y(j));
+    r+=`<ellipse cx="${cx}" cy="${cy}" rx="8" ry="6" transform="rotate(-18 ${cx} ${cy})" fill="${f>=2?'none':c}" stroke="${c}" stroke-width="2.2"/>`;
+    if(f<4){
+      const up=s==='a', sx=cx+(up?7.5:-7.5), end=cy+(up?-42:42), dir=up?1:-1;
+      r+=line(sx,cy,sx,end,c,1.8);
+      for(let k=0;k<(f<.5?2:f<1?1:0);k++)r+=`<path d="M${sx} ${end+dir*k*9}q10 ${dir*6} 7 ${dir*20}" fill="none" stroke="${c}" stroke-width="2.2"/>`;
+    }
+    if(p.sharp)r+=`<text x="${cx-19}" y="${cy+6}" fill="${c}" font-size="18">♯</text>`;
+    if([3,1.5,.75].includes(f))r+=`<circle cx="${cx+13}" cy="${cy-3}" r="2.2" fill="${c}"/>`;
+    return r;
+  };
+  SC.items.forEach((item,k)=>{
+    const x0=x;let left=item.d, prev=null;
+    if(item.bar){
+      const open=item.bar==='[', thick=x+(open?5:17), thin=x+(open?12:10), dots=x+(open?19:3);
+      body+=line(thick,y(38),thick,y(30),ink,5)+line(thin,y(38),thin,y(30))+
+        `<circle cx="${dots}" cy="${y(35)}" r="3" fill="${ink}"/><circle cx="${dots}" cy="${y(33)}" r="3" fill="${ink}"/>`;
+      x+=26;
+    }
+    while(left>1e-6){
+      const room=bar-(beat%bar), take=Math.min(left,room);
+      for(const f of figures(take)){
+        const w=Math.max(36,28*Math.sqrt(f)+14), cx=x+w/2;
+        if(!item.p.length)body+=rest('a',cx,f,ink);
+        for(const t of item.p){
+          const s=t[0], n=t.slice(1)-1;if(n>=N[s])continue;
+          const other=item.p.find(q=>q[0]!==s&&q.slice(1)-1<N[q[0]]);
+          const near=other&&Math.abs(S[s].pos[n].i-S[other[0]].pos[other.slice(1)-1].i)<2;
+          const dx=near&&s==='i'?15:0;   // evita que dos cabezas vecinas se encimen
+          body+=note(s,n,cx+dx,f)+`<text x="${cx+dx}" y="${numY[s]}" fill="${COL[s]}" font-size="14" font-weight="800" text-anchor="middle">${n+1}</text>`;
+          if(prev!==null){
+            const side=s==='a'?1:-1, yy=y(S[s].pos[n].i)+9*side;
+            body+=`<path d="M${prev+6+dx} ${yy}Q${(prev+cx)/2+dx} ${yy+10*side} ${cx-6+dx} ${yy}" fill="none" stroke="${COL[s]}" stroke-width="1.5"/>`;
+          }
+        }
+        prev=cx;x+=w;
+      }
+      left-=take;beat+=take;
+      if(Math.abs(beat/bar-Math.round(beat/bar))<1e-6){
+        if(!(left<=1e-6&&SC.items[k+1]?.bar))body+=line(x+3,y(38),x+3,y(30));
+        x+=10;
+      }
+    }
+    SC.cols.push({k,x0,x1:x});
+  });
+  const width=Math.max(x+90,$('scScroll').clientWidth||320);
+  let back='';
+  const sel=SC.cols[SC.sel];
+  back+=sel?`<rect x="${sel.x0}" y="0" width="${sel.x1-sel.x0}" height="${height}" fill="#ffc145" opacity=".18"/>`
+           :`<rect x="${x+4}" y="0" width="36" height="${height}" fill="#ffc145" opacity=".1"/>`;
+  for(let i=30;i<=38;i+=2)back+=line(6,y(i),width-6,y(i),'#8d85c4',1);
+  back+=`<text x="8" y="${y(30)+6}" fill="${ink}" font-size="58" font-family="'Noto Music','Segoe UI Symbol',serif">𝄞</text>`+
+    `<text x="56" y="${y(34)-1}" fill="${ink}" font-size="20" font-weight="800">${bar}</text><text x="56" y="${y(30)-1}" fill="${ink}" font-size="20" font-weight="800">4</text>`+
+    `<text x="8" y="${numY.a}" fill="${COL.a}" font-size="14" font-weight="800">ARCA ↑</text><text x="8" y="${numY.i}" fill="${COL.i}" font-size="14" font-weight="800">IRA ↓</text>`;
+  $('scScroll').innerHTML=`<svg width="${width}" height="${height}" role="img" aria-label="Partitura: Arca con plicas arriba, Ira con plicas abajo" style="display:block;cursor:pointer">${back}${body}</svg>`;
+}
+function scTubes(){
+  const box=$('scTubes');box.textContent='';
+  for(const s of ['a','i']){
+    const row=document.createElement('div');row.className='row';row.style.cssText='gap:4px;margin-bottom:6px;align-items:center';
+    row.innerHTML='<b class="'+s+'" style="width:42px">'+(s==='a'?'Arca':'Ira')+'</b>';
+    for(let n=0;n<N[s];n++){
+      const b=document.createElement('button');b.className='btn';b.style.cssText='padding:6px 0;width:38px;border-color:'+COL[s];
+      b.textContent=n+1;b.setAttribute('aria-label',NAME[s]+' tubo '+(n+1));b.onclick=()=>scPut([s+(n+1)]);row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
+}
+function scSide(){
+  for(const b of $('scSide').children){
+    const on=b.dataset.s===SC.side;b.setAttribute('aria-pressed',on);
+    b.style.background=on?COL[b.dataset.s]:'';b.style.color=on?'#141033':'';
+  }
+}
+for(const b of $('scSide').children)b.onclick=()=>{
+  const s=b.dataset.s;SC.side=s;scSide();
+  const item=SC.items[SC.sel];
+  if(item&&item.p.length===1&&item.p[0][0]!==s){   // pasa la nota seleccionada al otro siku, al tubo más cercano
+    const m=midi(FREQ[item.p[0][0]][item.p[0].slice(1)-1]);
+    let n=0;for(let k=1;k<N[s];k++)if(Math.abs(midi(FREQ[s][k])-m)<Math.abs(midi(FREQ[s][n])-m))n=k;
+    SC.dur=item.d;
+    scChange(()=>item.p=[s+(n+1)]);
+    $('scMsg').textContent=NAME[s]+' tubo '+(n+1)+' ('+noteName(FREQ[s][n])+')';
+  }else $('scMsg').textContent='Ahora escribes para '+NAME[s]+'. Puedes poner varias notas seguidas.';
+};
+function scFigs(){
+  const box=$('scFig');box.textContent='';
+  const add=(text,on,fn)=>{
+    const b=document.createElement('button');b.className='btn';b.textContent=text;b.setAttribute('aria-pressed',on);
+    if(on){b.style.background='var(--oro)';b.style.color='#241600'}
+    b.onclick=()=>{fn();scFigs();if(SC.sel!==null&&!SC.items[SC.sel].bar)scChange(()=>SC.items[SC.sel].d=scDur())};box.appendChild(b);
+  };
+  for(const [v,name] of FIGS)add(name,SC.fig===v,()=>SC.fig=v);
+  add('Puntillo',SC.dot,()=>SC.dot=!SC.dot);
+}
+$('scScroll').onclick=e=>{
+  const svg=$('scScroll').firstChild, r=svg.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
+  const col=SC.cols.find(c=>x>=c.x0&&x<c.x1);
+  if(col&&SC.sel!==col.k){
+    SC.sel=col.k;scDraw();$('scMsg').textContent=SC.items[col.k].bar?'Barra de repetición seleccionada. Puedes borrarla.':'Nota seleccionada. Toca otra altura para cambiarla, o bórrala.';return;
+  }
+  if(col&&SC.items[col.k].bar)return;
+  if(!col){if(SC.cols.length&&x<SC.cols[0].x0)return;SC.sel=null}
+  let best=null,dist=1e9;
+  const s=SC.side;SC.staff[s].pos.forEach((p,n)=>{const d=Math.abs(SC.staff[s].y(p.i)-y);if(d<dist){dist=d;best=s+(n+1)}});
+  scPut([best]);
+};
+function scOpen(){
+  try{if($('mine').value.trim())parse($('mine').value)}catch(e){if(/No entiendo/.test(e.message)){$('tuneMsg').textContent=e.message;$('editor').open=true;return}}
+  SC.items=scRead();SC.sel=null;SC.undo=[];
+  $('scName').value=$('tname').value;$('scBpm').value=bpmNow();
+  show('partitura');scSide();scFigs();scTubes();scDraw();
+}
+$('scOpen').onclick=()=>{
+  const v=$('song').value;
+  if(v!=='mine'&&v[0]!=='t'){$('song').value='mine';$('song').onchange()}
+  scOpen();
+};
+$('scRest').onclick=()=>scPut([]);
+function scMark(bar){   // abre antes de la nota elegida, cierra después de ella
+  const at=SC.sel===null?SC.items.length:SC.sel+(bar===']'&&!SC.items[SC.sel].bar?1:0);
+  scChange(()=>{SC.items.splice(at,0,{bar,p:[],d:0});SC.sel=null});
+  $('scMsg').textContent=bar==='['?'Repetición abierta. Cierra donde termina la parte que se repite.':'Repetición cerrada: esa parte suena dos veces.';
+  if(at===SC.items.length-1)$('scScroll').scrollLeft=1e6;
+}
+$('scOpenRep').onclick=()=>scMark('[');
+$('scCloseRep').onclick=()=>scMark(']');
+$('scDel').onclick=()=>{
+  if(!SC.items.length)return;
+  scChange(()=>{SC.items.splice(SC.sel??SC.items.length-1,1);SC.sel=null});
+};
+$('scUndo').onclick=()=>{if(!SC.undo.length)return;$('mine').value=SC.undo.pop();SC.items=scRead();SC.sel=null;scSaved();scDraw()};
+$('scEnd').onclick=()=>{SC.sel=null;scDraw();$('scScroll').scrollLeft=1e6};
+$('scNew').onclick=()=>{$('scName').value=$('tname').value='';scChange(()=>{SC.items=[];SC.sel=null});$('scMsg').textContent='Partitura vacía. Con «Deshacer» recuperas la anterior.'};
+$('scBar').onchange=scDraw;
+$('scName').oninput=()=>$('tname').value=$('scName').value;
+$('scBpm').oninput=()=>{const v=+$('scBpm').value;if(v>=30&&v<=260){setBpm(v);keep('siku-bpm',v)}};
+$('scSave').onclick=()=>{
+  $('tname').value=$('scName').value;$('save').onclick();
+  $('scName').value=$('tname').value;$('scMsg').textContent=$('tuneMsg').textContent;
+};
+/* escuchar dentro de la partitura */
+let PLAY=null;
+function scStop(){
+  if(!PLAY)return;
+  PLAY.on.forEach(x=>x.stop());PLAY=null;
+  $('scHead')?.remove();$('scPlay').textContent='Escuchar';
+}
+function scTick(){
+  if(!PLAY)return;
+  if($('partitura').hidden){scStop();return}
+  const t=ac.currentTime-PLAY.start, beat=60/bpmNow();
+  while(PLAY.i<PLAY.notes.length&&PLAY.notes[PLAY.i].beat*beat<t+.15){
+    const x=PLAY.notes[PLAY.i++];
+    PLAY.on.push({end:(x.beat+x.beats*.92)*beat,stop:blow(x.s,x.n,Math.max(ac.currentTime,PLAY.start+x.beat*beat),0)});
+  }
+  PLAY.on=PLAY.on.filter(x=>x.end>t||(x.stop(),false));
+  const b=Math.max(0,t/beat);let from=0,j=0;
+  while(j<PLAY.order.length&&from+SC.items[PLAY.order[j]].d<=b)from+=SC.items[PLAY.order[j++]].d;
+  if(j>=PLAY.order.length){scStop();return}
+  const k=PLAY.order[j];
+  const col=SC.cols[k], head=$('scHead');
+  if(col&&head){
+    const x=col.x0+(col.x1-col.x0)*(b-from)/SC.items[k].d, box=$('scScroll');
+    head.setAttribute('x',x);
+    if(x<box.scrollLeft||x>box.scrollLeft+box.clientWidth*.7)box.scrollLeft=x-box.clientWidth*.25;
+  }
+}
+$('scPlay').onclick=()=>{
+  if(PLAY){scStop();return}
+  if(!SC.items.some(x=>x.p.length)){$('scMsg').textContent='Escribe al menos una nota.';return}
+  let notes;
+  try{notes=parse($('mine').value)}catch(e){$('scMsg').textContent=e.message;return}
+  audio();SC.sel=null;scDraw();
+  const svg=$('scScroll').firstChild, head=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  for(const [k,v] of Object.entries({id:'scHead',x:92,y:0,width:3,height:svg.getAttribute('height'),fill:'#ffc145'}))head.setAttribute(k,v);
+  svg.appendChild(head);$('scScroll').scrollLeft=0;
+  PLAY={notes,order:unfold(SC.items.map((x,k)=>k),k=>SC.items[k].bar),i:0,on:[],start:ac.currentTime+.15};
+  $('scPlay').textContent='Detener';
+};
+$('scClose').onclick=()=>show('menu');
+
 /* ---------- dibujo ---------- */
 const cv=$('cv'),c=cv.getContext('2d');
 let W=0,H=0;
@@ -860,6 +1152,7 @@ try{const m=localStorage.getItem('siku-mine');if(m)$('mine').value=m}catch(e){}
 $('mine').oninput=()=>{$('song').value='mine';delButton();try{localStorage.setItem('siku-mine',$('mine').value)}catch(e){}};
 $('mode').onchange=()=>{mode=$('mode').value;buildPipes()};
 $('play').onclick=start;$('again').onclick=start;$('back').onclick=toMenu;
+$('toScore').onclick=()=>{toMenu();scOpen()};
 $('pause').onclick=()=>{togglePause();$('pause').blur()};
 document.querySelector('h1').onclick=toMenu;
 mode=$('mode').value;buildPipes();applyTuning({a:DEF.a.map(f=>({f})),i:DEF.i.map(f=>({f}))});draw();
