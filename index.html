@@ -88,20 +88,21 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
   <p id="phones">Con micrófono usa audífonos, para que no escuche la música del juego.</p>
   <p class="micErr" role="alert" style="color:var(--arca)"></p>
   <label>Melodía<select id="song"></select></label>
+  <button class="btn" id="del" hidden></button>
   <label>¿Quién toca?<select id="mode">
     <option value="a">Yo soy Arca (la Ira responde sola)</option>
     <option value="i">Yo soy Ira (la Arca responde sola)</option>
     <option value="d">Dúo: las dos pistas</option>
     <option value="n">Nadie: solo escuchar</option>
   </select></label>
-  <label><span>Velocidad: <span id="spv">100</span>%</span><input type="range" id="speed" min="50" max="140" step="5" value="100"></label>
+  <label>Velocidad del pulso al tocar (pulsos por minuto)<input type="number" id="bpm" min="30" max="260" step="1" value="80" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
   <label class="check"><input type="checkbox" id="drum" checked> Bombo marcando el pulso</label>
   <button class="btn main" id="play">Tocar</button>
   <p>Teclado para <b class="a">Arca</b>: la fila de la <kbd>Q</kbd>, hasta las dos teclas después de la <kbd>P</kbd>. Para <b class="i">Ira</b>: la fila de la <kbd>A</kbd>, hasta las dos teclas después de la <kbd>L</kbd>. En el celular toca los tubos (mejor en horizontal).</p>
   <details id="recbox"><summary><b>Grabar tonada con mi siku</b></summary>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
     <p>Toca la melodía frente al micrófono, una o dos personas. Usa audífonos para seguir el bombo.</p>
-    <label>Pulsos por minuto<input type="number" id="recBpm" min="40" max="220" value="80" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
+    <label>Velocidad para grabar (pulsos por minuto)<input type="number" id="recBpm" min="40" max="220" value="80" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
     <label class="check"><input type="checkbox" id="recDrum" checked> Bombo mientras grabo</label>
     <button class="btn" id="recStart">Grabar tonada</button>
     <p id="recErr" role="alert" style="color:var(--arca)"></p>
@@ -126,7 +127,7 @@ kbd{background:var(--panel);border-radius:4px;padding:1px 6px;font-size:13px}
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
     <p><kbd>a3</kbd> es Arca tubo 3, <kbd>i5</kbd> es Ira tubo 5. Dura un pulso. <kbd>a3:2</kbd> dura dos, <kbd>i5:0.5</kbd> medio. <kbd>-</kbd> es silencio. Separa con espacios. El tubo 1 es el más grave.</p>
     <textarea id="mine" aria-label="Mi melodía">a2:0.5 a2:0.5 i2 a3 i3:2 - | a4:0.5 i4:0.5 a4:0.5 i3:0.5 a3 i2:2</textarea>
-    <label>Pulsos por minuto<input type="number" id="bpm" min="40" max="220" value="100" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
+    <label>Velocidad exacta del pulso al tocar<input type="number" id="bpm2" min="30" max="260" step="1" value="80" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
     <p id="err" role="alert"></p>
     <label>Nombre de la tonada<input type="text" id="tname" style="background:var(--panel);border:1px solid #4a41a0;border-radius:8px;padding:8px"></label>
     <button class="btn" id="save">Guardar tonada</button>
@@ -287,14 +288,14 @@ async function start(){
   let song,chart;
   const v=$('song').value;
   try{
-    song=v[0]==='t'?TUNES[+v.slice(1)]:v==='mine'?{name:'Mi melodía',bpm:Math.min(220,Math.max(40,+$('bpm').value||100)),txt:$('mine').value}:builtin(+v);
+    song=v[0]==='t'?TUNES[+v.slice(1)]:v==='mine'?{name:'Mi melodía',bpm:bpmNow(),txt:$('mine').value}:builtin(+v);
     chart=parse(song.txt);$('err').textContent='';
   }catch(e){$('err').textContent=e.message;$('editor').open=true;return}
   audio();releaseAll();
   const useMic=$('input').value==='mic'&&$('mode').value!=='n';
   if(useMic){if(!await openMic())return}else closeMic();
   mode=$('mode').value;
-  const beat=60/(song.bpm*$('speed').value/100);
+  const beat=60/bpmNow();
   const notes=chart.map(x=>({...x,t:x.beat*beat,d:x.beats*beat,state:'',auto:!human(x.s)}));
   const end=Math.max(...notes.map(x=>x.t+x.d));
   G={mic:useMic,name:song.name,beat,notes,end,start:ac.currentTime+4*beat+.3,score:0,combo:0,max:0,meter:50,perfect:0,hit:{a:0,i:0},nextBeat:-4,paused:false,over:false};
@@ -570,7 +571,7 @@ function writeText(notes,bpm){
     const d=Math.min(16,next-from,Math.max(.25,q4(q.d)));
     out.push(q.tube+':'+d);pos=from+d;
   });
-  $('mine').value=out.join(' ');$('bpm').value=Math.round(bpm);$('song').value='mine';$('editor').open=true;
+  $('mine').value=out.join(' ');setBpm(Math.round(bpm));$('song').value='mine';$('tname').value='';delButton();$('editor').open=true;
   try{localStorage.setItem('siku-mine',$('mine').value)}catch(e){}
   return out;
 }
@@ -623,12 +624,45 @@ function listTunes(){
   TUNES.forEach((t,k)=>$('song').add(new Option(t.name,'t'+k)));
 }
 $('save').onclick=()=>{
-  const name=$('tname').value.trim()||'Tonada '+(TUNES.length+1), t={name,txt:$('mine').value,bpm:+$('bpm').value||100};
+  const name=$('tname').value.trim()||'Tonada '+(TUNES.length+1), t={name,txt:$('mine').value,bpm:bpmNow()};
   try{parse(t.txt)}catch(e){$('tuneMsg').textContent=e.message;return}
   let k=TUNES.findIndex(x=>x.name===name);if(k<0)k=TUNES.push(t)-1;else TUNES[k]=t;
-  listTunes();$('song').value='t'+k;
+  listTunes();$('song').value='t'+k;delButton();
   try{localStorage.setItem('siku-tunes',JSON.stringify(TUNES));$('tuneMsg').textContent='Guardada en este dispositivo: '+name}
   catch(e){$('tuneMsg').textContent='Este navegador no permite guardar. Copia el texto en un lugar seguro.'}
+};
+
+/* ---------- velocidad y borrado ---------- */
+const bpmNow=()=>Math.min(260,Math.max(30,+$('bpm').value||80));
+const setBpm=v=>{$('bpm').value=$('bpm2').value=v};
+const keep=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+function typed(e){
+  const v=+e.target.value;if(!(v>=30&&v<=260))return;
+  $(e.target.id==='bpm'?'bpm2':'bpm').value=v;
+  const sel=$('song').value;
+  if(sel[0]==='t'){TUNES[+sel.slice(1)].bpm=v;keep('siku-tunes',JSON.stringify(TUNES))}
+  if(sel==='mine')keep('siku-bpm',v);
+}
+$('bpm').oninput=$('bpm2').oninput=typed;
+let armed=null;
+function delButton(){
+  clearTimeout(armed);armed=null;
+  const v=$('song').value;
+  $('del').hidden=!(v[0]==='t'||(v==='mine'&&$('mine').value.trim()));
+  $('del').textContent=v[0]==='t'?'Eliminar esta tonada':'Borrar la pista grabada o escrita';
+}
+$('song').onchange=()=>{
+  const v=$('song').value;
+  if(v[0]==='t'){const t=TUNES[+v.slice(1)];$('mine').value=t.txt;$('tname').value=t.name;setBpm(t.bpm)}
+  else if(v==='mine'){let b=80;try{b=localStorage.getItem('siku-bpm')||80}catch(e){}$('tname').value='';setBpm(b)}
+  else setBpm(SONGS[+v].bpm);
+  $('tuneMsg').textContent='';delButton();
+};
+$('del').onclick=()=>{
+  if(!armed){$('del').textContent='Toca otra vez para eliminar';armed=setTimeout(delButton,4000);return}
+  const v=$('song').value;
+  if(v[0]==='t'){TUNES.splice(+v.slice(1),1);keep('siku-tunes',JSON.stringify(TUNES));listTunes()}
+  $('mine').value='';$('tname').value='';keep('siku-mine','');$('song').value='mine';$('tuneMsg').textContent='';delButton();
 };
 
 /* ---------- partituras ---------- */
@@ -823,13 +857,12 @@ function draw(){
 SONGS.forEach((s,k)=>$('song').add(new Option(s.name,k)));
 $('song').add(new Option('Mi melodía (la que escribo abajo)','mine'));
 try{const m=localStorage.getItem('siku-mine');if(m)$('mine').value=m}catch(e){}
-$('mine').oninput=()=>{$('song').value='mine';try{localStorage.setItem('siku-mine',$('mine').value)}catch(e){}};
-$('speed').oninput=()=>$('spv').textContent=$('speed').value;
+$('mine').oninput=()=>{$('song').value='mine';delButton();try{localStorage.setItem('siku-mine',$('mine').value)}catch(e){}};
 $('mode').onchange=()=>{mode=$('mode').value;buildPipes()};
 $('play').onclick=start;$('again').onclick=start;$('back').onclick=toMenu;
 $('pause').onclick=()=>{togglePause();$('pause').blur()};
 document.querySelector('h1').onclick=toMenu;
 mode=$('mode').value;buildPipes();applyTuning({a:DEF.a.map(f=>({f})),i:DEF.i.map(f=>({f}))});draw();
-listTunes();
+listTunes();$('song').onchange();
 store('readonly',o=>o.get('tuning')).then(t=>{if(cal||G)return;if(t&&t.a&&t.a.length){applyTuning(t);show('menu')}else show('intro')});
 </script>
